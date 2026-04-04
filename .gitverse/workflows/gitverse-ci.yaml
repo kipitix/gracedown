@@ -1,4 +1,4 @@
-name: Простой пример использования GitVerse CI/CD
+name: CI/CD с запуском Go тестов
 
 # Управляет триггерами запуска workflow
 on:
@@ -17,12 +17,12 @@ on:
 # Workflow состоит из одной или нескольких задач (job), выполняемых последовательно или параллельно
 jobs:
 
-  # Этот workflow содержит одну задачу под названием "hello_gitverse"
-  hello_gitverse:
+  # Задача для запуска тестов
+  run-tests:
 
-    name: Hello GitVerse
+    name: Run Go Tests
 
-    # Раннер на котором будет выполняться workflow, в данном случае это облачный раннер GitVerse https://gitverse.ru/docs/knowledge-base/actions/cloud-runners/
+    # Раннер на котором будет выполняться workflow
     runs-on: ubuntu-latest
 
     # Шаги представляют собой последовательность действий, выполняемых в рамках задачи
@@ -32,29 +32,20 @@ jobs:
       - name: Checkout your code
         uses: actions/checkout@v4
 
-      # Выполняет одну команду
-      - name: Run single shell command
-        run: echo Hello, GitVerse!
+      # Устанавливает Go
+      - name: Setup Go
+        uses: actions/setup-go@v4
+        with:
+          go-version: '1.22.2'  # Можно указать нужную версию Go
 
-      # Выполняет набор команд - выводит "Hello, GitVerse!" и содержимое репозитория
-      - name: Run multiple shell commands
-        run: |
-          echo Hello, GitVerse!
-          echo "Repository contents"
-          ls -la
+      # Скачивает зависимости (если есть go.mod)
+      - name: Download dependencies
+        run: go mod download
 
-      # У GitVerse есть контекст, в командах ниже мы выведем несколько значений из него
-      - name: Display event name
-        run: echo ${{ gitverse.event_name }}
+      # Запускает тесты с verbose выводом
+      - name: Run tests
+        run: go test -v ./...
 
-      - name: Display Workflow
-        run: echo ${{ gitverse.workflow }}
-
-      - name: Display repository name
-        run: echo ${{ gitverse.Repository }}
-
-      - name: Display repository owner
-        run: echo ${{ gitverse.repository_owner }}
-
-      - name: Display actor
-        run: echo ${{ gitverse.actor }}
+      # Дополнительно: запуск тестов с покрытием
+      - name: Run tests with coverage
+        run: go test -v -cover ./...
