@@ -53,6 +53,7 @@ type Manager struct {
 	globalTimeout time.Duration
 	signals       []os.Signal
 	shutdownChan  chan struct{}
+	shutdownErr   error
 }
 
 // Option — функциональная опция для Manager
@@ -119,7 +120,8 @@ func (m *Manager) register(name string, layer Layer, timeout time.Duration, shut
 }
 
 // WaitForSignal ожидает настроенные сигналы и инициирует плавное завершение
-func (m *Manager) WaitForSignal() {
+// Возвращает ошибку, если произошла ошибка при завершении
+func (m *Manager) WaitForSignal() error {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, m.signals...)
 	<-quit
@@ -129,16 +131,20 @@ func (m *Manager) WaitForSignal() {
 	ctx, cancel := context.WithTimeout(context.Background(), m.globalTimeout)
 	defer cancel()
 
-	if err := m.Shutdown(ctx); err != nil {
+	if err := m.shutdown(ctx); err != nil {
 		m.logger.Println(fmt.Sprintf("❌ Shutdown error: %v", err))
+		m.shutdownErr = err
+		close(m.shutdownChan)
+		return err
 	}
 
 	close(m.shutdownChan)
 	m.logger.Println("✅ All components stopped gracefully")
+	return nil
 }
 
-// Shutdown останавливает все компоненты в правильном порядке (Интерфейс → Инфраструктура)
-func (m *Manager) Shutdown(ctx context.Context) error {
+// shutdown останавливает все компоненты в правильном порядке (Интерфейс → Инфраструктура)
+func (m *Manager) shutdown(ctx context.Context) error {
 	// Сначала останавливаем интерфейсный слой
 	if err := m.shutdownLayer(ctx, InterfaceLayer); err != nil {
 		return err
@@ -209,4 +215,9 @@ func (m *Manager) shutdownLayer(ctx context.Context, layer Layer) error {
 // Wait блокируется до завершения завершения (полезно для тестов)
 func (m *Manager) Wait() {
 	<-m.shutdownChan
+}
+
+// Err возвращает ошибку завершения, если она произошла
+func (m *Manager) Err() error {
+	return m.shutdownErr
 }

@@ -4,24 +4,26 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"time"
 
 	"gitverse.ru/kipitix/gracedown"
 )
 
-// CustomLogger реализует Printf
+// CustomLogger реализует интерфейс Logger
 type CustomLogger struct {
 	prefix string
 }
 
 func (l CustomLogger) Println(args ...any) {
-	fmt.Println(args...)
+	allArgs := append([]any{l.prefix}, args...)
+	fmt.Println(allArgs...)
 }
 
 func main() {
 	// Создаём менеджер с пользовательским логгером
 	manager := gracedown.NewManager(
-		gracedown.WithLogger(CustomLogger{prefix: "SHUTDOWN"}),
+		gracedown.WithLogger(CustomLogger{prefix: "[SHUTDOWN]"}),
 		gracedown.WithGlobalTimeout(45*time.Second),
 	)
 
@@ -91,8 +93,12 @@ func main() {
 		}
 	}()
 
-	// Ожидаем сигнал завершения
-	manager.WaitForSignal()
+	// Ожидаем сигнал завершения и обрабатываем ошибку
+	if err := manager.WaitForSignal(); err != nil {
+		fmt.Printf("❌ Graceful shutdown failed: %v\n", err)
+		os.Exit(1)
+	}
 
-	fmt.Println("Application stopped")
+	fmt.Println("✅ Application stopped successfully")
+	os.Exit(0)
 }

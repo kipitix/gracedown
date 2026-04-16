@@ -85,7 +85,7 @@ func TestManager_ComponentTimeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	err := m.Shutdown(ctx)
+	err := m.shutdown(ctx)
 	if err == nil {
 		t.Fatal("expected error from component timeout, got nil")
 	}
