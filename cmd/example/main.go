@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"os"
 	"time"
 
 	"gitverse.ru/kipitix/gracedown"
@@ -82,23 +81,17 @@ func main() {
 	go func() {
 		fmt.Println("🚀 API Server starting on :8080")
 		if err := apiServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			fmt.Printf("❌ API Server error: %v\n", err)
+			manager.EmergencyShutdown(fmt.Errorf("API Server error: %w", err), gracedown.ExitIOErr)
 		}
 	}()
 
 	go func() {
 		fmt.Println("📊 Metrics Server starting on :9090")
 		if err := metricsServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			fmt.Printf("❌ Metrics Server error: %v\n", err)
+			manager.EmergencyShutdown(fmt.Errorf("Metrics Server error: %w", err), gracedown.ExitIOErr)
 		}
 	}()
 
 	// Ожидаем сигнал завершения и обрабатываем ошибку
-	if err := manager.WaitForSignal(); err != nil {
-		fmt.Printf("❌ Graceful shutdown failed: %v\n", err)
-		os.Exit(1)
-	}
-
-	fmt.Println("✅ Application stopped successfully")
-	os.Exit(0)
+	manager.WaitForSignalAndShutdown()
 }
