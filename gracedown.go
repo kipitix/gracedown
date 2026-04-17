@@ -62,7 +62,14 @@ const (
 )
 
 func (l Layer) String() string {
-	return []string{"Interface", "Infrastructure"}[l]
+	switch l {
+	case InterfaceLayer:
+		return "Interface"
+	case InfrastructureLayer:
+		return "Infrastructure"
+	default:
+		return ""
+	}
 }
 
 // Hook представляет функцию завершения компонента
@@ -178,19 +185,18 @@ func (m *Manager) EmergencyShutdown(occurredError error, exitCode int) {
 		os.Exit(ExitFailure)
 	}
 
-	m.logger.Println("✅ All components stopped gracefully")
+	m.logger.Println("✅ All registered components stopped gracefully")
 	os.Exit(ExitSuccess)
 }
 
 // shutdown останавливает все компоненты в правильном порядке (Интерфейс → Инфраструктура)
 func (m *Manager) shutdown(ctx context.Context) error {
 	// Сначала останавливаем интерфейсный слой
-	if err := m.shutdownLayer(ctx, InterfaceLayer); err != nil {
-		return err
-	}
-
+	interfaceErr := m.shutdownLayer(ctx, InterfaceLayer)
 	// Затем останавливаем инфраструктурный слой
-	return m.shutdownLayer(ctx, InfrastructureLayer)
+	InfrastructureErr := m.shutdownLayer(ctx, InfrastructureLayer)
+	// Возворащаем объединённые ошибки
+	return errors.Join(interfaceErr, InfrastructureErr)
 }
 
 func (m *Manager) shutdownLayer(ctx context.Context, layer Layer) error {
