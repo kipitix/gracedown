@@ -36,7 +36,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v4
         with:
-          go-version: '1.22.2'  # Можно указать нужную версию Go
+          go-version: '1.26.1'  # Можно указать нужную версию Go
 
       # Скачивает зависимости (если есть go.mod)
       - name: Download dependencies
