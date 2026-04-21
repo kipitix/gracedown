@@ -3,13 +3,13 @@ name: CI/CD с запуском Go тестов
 # Управляет триггерами запуска workflow
 on:
 
-  # Запускает workflow при пушах или пул реквестах, но только для ветки master
+  # Запускает workflow при пушах или пул реквестах, но только для ветки path
   push:
     branches:
-      - master
+      - path
   pull_request:
     branches:
-      - master
+      - path
 
   # Позволяет запускать этот workflow вручную c вкладки CI/CD
   workflow_dispatch:
