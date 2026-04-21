@@ -11,53 +11,53 @@ import (
 	"time"
 )
 
-// Стандартные коды ошибок выхода на основе sysexits.h
+// Standard exit codes based on sysexits.h
 const (
-	ExitSuccess = 0 // успешное завершение
-	ExitFailure = 1 // общая ошибка (catchall)
+	ExitSuccess = 0 // successful exit
+	ExitFailure = 1 // general error (catchall)
 
-	// sysexits.h коды (диапазон 64–78)
-	ExitUsage        = 64 // неправильное использование команды (неверные аргументы и т.д.)
-	ExitDataErr      = 65 // ошибка во входных данных (неверный формат, некорректные данные)
-	ExitNoInput      = 66 // входной файл не существует или недоступен
-	ExitNoUser       = 67 // указанный пользователь не существует
-	ExitNoHost       = 68 // указанный хост не существует
-	ExitUnavailable  = 69 // сервис недоступен (например, не может подключиться к базе данных)
-	ExitSoftware     = 70 // внутренняя программная ошибка (ошибка в логике ПО)
-	ExitOSErr        = 71 // системная ошибка (нельзя создать файл, не хватает памяти и т.д.)
-	ExitOSFile       = 72 // критическая ошибка файловой системы (битый файл, повреждённый заголовок)
-	ExitCannotCreate = 73 // невозможно создать выходной файл
-	ExitIOErr        = 74 // ошибка ввода/вывода
-	ExitTempFail     = 75 // временная ошибка (стоит повторить позже)
-	ExitProtocol     = 76 // ошибка удалённого протокола
-	ExitNoPerm       = 77 // недостаточно прав для выполнения операции
-	ExitConfig       = 78 // ошибка конфигурации
+	// sysexits.h codes (range 64–78)
+	ExitUsage        = 64 // command line usage error (invalid arguments, etc.)
+	ExitDataErr      = 65 // data format error (invalid format, incorrect data)
+	ExitNoInput      = 66 // input file does not exist or is unreadable
+	ExitNoUser       = 67 // specified user does not exist
+	ExitNoHost       = 68 // specified host does not exist
+	ExitUnavailable  = 69 // service unavailable (e.g. cannot connect to database)
+	ExitSoftware     = 70 // internal software error (logic bug)
+	ExitOSErr        = 71 // OS error (cannot create file, out of memory, etc.)
+	ExitOSFile       = 72 // critical OS file error (corrupted file, bad header)
+	ExitCannotCreate = 73 // cannot create output file
+	ExitIOErr        = 74 // I/O error
+	ExitTempFail     = 75 // temporary failure (retry later)
+	ExitProtocol     = 76 // remote protocol error
+	ExitNoPerm       = 77 // insufficient permissions
+	ExitConfig       = 78 // configuration error
 )
 
-// Дополнительно: наиболее часто используемые нестандартные коды
+// Non-standard but widely used exit codes
 const (
-	ExitInterrupted = 130 // прерывание по Ctrl+C (SIGINT)
+	ExitInterrupted = 130 // interrupted by Ctrl+C (SIGINT)
 )
 
-// Logger — простой интерфейс логгера с одним методом
+// Logger is a minimal logging interface
 type Logger interface {
 	Println(v ...any)
 }
 
-// defaultLogger используется, когда пользовательский логгер не предоставлен
+// defaultLogger is used when no custom logger is provided
 type defaultLogger struct{}
 
 func (l defaultLogger) Println(v ...any) {
 	fmt.Println(v...)
 }
 
-// Layer представляет слой приложения DDD
+// Layer represents a DDD application layer
 type Layer int
 
 const (
-	// InterfaceLayer — HTTP, gRPC, обработчики (останавливается первым)
+	// InterfaceLayer — HTTP, gRPC, request handlers (stopped first)
 	InterfaceLayer Layer = iota
-	// InfrastructureLayer — БД, кэш, очереди, внешние API (останавливается после интерфейсного слоя)
+	// InfrastructureLayer — databases, caches, queues, external APIs (stopped after InterfaceLayer)
 	InfrastructureLayer
 )
 
@@ -72,7 +72,7 @@ func (l Layer) String() string {
 	}
 }
 
-// Hook представляет функцию завершения компонента
+// Hook represents a component shutdown callback
 type Hook struct {
 	Name     string
 	Layer    Layer
@@ -80,7 +80,7 @@ type Hook struct {
 	Shutdown func(ctx context.Context) error
 }
 
-// Manager управляет плавным завершением всех компонентов
+// Manager orchestrates graceful shutdown of all registered components
 type Manager struct {
 	hooks         []Hook
 	mu            sync.Mutex
@@ -89,31 +89,31 @@ type Manager struct {
 	signals       []os.Signal
 }
 
-// Option — функциональная опция для Manager
+// Option is a functional option for Manager
 type Option func(*Manager)
 
-// WithLogger устанавливает пользовательский логгер
+// WithLogger sets a custom logger
 func WithLogger(logger Logger) Option {
 	return func(m *Manager) {
 		m.logger = logger
 	}
 }
 
-// WithGlobalTimeout устанавливает глобальный таймаут для всего процесса завершения
+// WithGlobalTimeout sets the global timeout for the entire shutdown process
 func WithGlobalTimeout(timeout time.Duration) Option {
 	return func(m *Manager) {
 		m.globalTimeout = timeout
 	}
 }
 
-// WithSignals устанавливает пользовательские сигналы для прослушивания завершения
+// WithSignals sets the OS signals that trigger shutdown
 func WithSignals(signals ...os.Signal) Option {
 	return func(m *Manager) {
 		m.signals = signals
 	}
 }
 
-// NewManager создаёт новый Manager с предоставленными опциями
+// NewManager creates a new Manager with the provided options
 func NewManager(opts ...Option) *Manager {
 	m := &Manager{
 		hooks:         make([]Hook, 0),
@@ -129,17 +129,17 @@ func NewManager(opts ...Option) *Manager {
 	return m
 }
 
-// RegisterInterface регистрирует компонент интерфейсного слоя (останавливается первым)
+// RegisterInterface registers an interface-layer component (stopped first)
 func (m *Manager) RegisterInterface(name string, timeout time.Duration, shutdown func(ctx context.Context) error) {
 	m.register(name, InterfaceLayer, timeout, shutdown)
 }
 
-// RegisterInfrastructure регистрирует компонент инфраструктурного слоя (останавливается после интерфейсного)
+// RegisterInfrastructure registers an infrastructure-layer component (stopped after interface layer)
 func (m *Manager) RegisterInfrastructure(name string, timeout time.Duration, shutdown func(ctx context.Context) error) {
 	m.register(name, InfrastructureLayer, timeout, shutdown)
 }
 
-// register добавляет новый компонент в менеджер
+// register appends a new component hook to the manager
 func (m *Manager) register(name string, layer Layer, timeout time.Duration, shutdown func(ctx context.Context) error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -152,9 +152,8 @@ func (m *Manager) register(name string, layer Layer, timeout time.Duration, shut
 	})
 }
 
-// WaitForSignalAndShutdown ожидает настроенные сигналы и инициирует плавное завершение
-// Возвращает ошибку, если возникла ошибка при остановке любого компонента
-// Вме ошибки объединяются в одну через errors.Join
+// WaitForSignalAndShutdown blocks until a configured OS signal is received, then performs
+// graceful shutdown. All errors are joined via errors.Join. Calls os.Exit when done.
 func (m *Manager) WaitForSignalAndShutdown() {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, m.signals...)
@@ -189,18 +188,18 @@ func (m *Manager) EmergencyShutdown(occurredError error, exitCode int) {
 	os.Exit(ExitSuccess)
 }
 
-// shutdown останавливает все компоненты в правильном порядке (Интерфейс → Инфраструктура)
+// shutdown stops all components in the correct order (Interface → Infrastructure)
 func (m *Manager) shutdown(ctx context.Context) error {
-	// Сначала останавливаем интерфейсный слой
+	// Stop interface layer first
 	interfaceErr := m.shutdownLayer(ctx, InterfaceLayer)
-	// Затем останавливаем инфраструктурный слой
+	// Then stop infrastructure layer
 	InfrastructureErr := m.shutdownLayer(ctx, InfrastructureLayer)
-	// Возворащаем объединённые ошибки
+	// Return joined errors
 	return errors.Join(interfaceErr, InfrastructureErr)
 }
 
 func (m *Manager) shutdownLayer(ctx context.Context, layer Layer) error {
-	// Фильтруем хуки для указанного слоя
+	// Filter hooks for the specified layer
 	var hooks []Hook
 	for _, h := range m.hooks {
 		if h.Layer == layer {
@@ -223,7 +222,7 @@ func (m *Manager) shutdownLayer(ctx context.Context, layer Layer) error {
 		go func(h Hook) {
 			defer wg.Done()
 
-			// Создаём контекст с таймаутом, специфичным для компонента
+			// Create a per-component timeout context
 			shutdownCtx, cancel := context.WithTimeout(ctx, h.Timeout)
 			defer cancel()
 
@@ -242,7 +241,7 @@ func (m *Manager) shutdownLayer(ctx context.Context, layer Layer) error {
 	wg.Wait()
 	close(errChan)
 
-	// Собираем все ошибки слоя
+	// Collect all layer errors
 	var layerErrors []error
 	for err := range errChan {
 		layerErrors = append(layerErrors, err)

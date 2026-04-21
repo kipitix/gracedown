@@ -8,10 +8,10 @@ import (
 	"os"
 	"time"
 
-	"gitverse.ru/kipitix/gracedown"
+	"github.com/kipitix/gracedown"
 )
 
-// CustomLogger реализует интерфейс Logger
+// CustomLogger implements the Logger interface
 type CustomLogger struct {
 	prefix string
 }
@@ -21,7 +21,7 @@ func (l CustomLogger) Println(args ...any) {
 	fmt.Println(allArgs...)
 }
 
-// Database представляет подключение к базе данных
+// Database represents a database connection
 type Database struct {
 	connected bool
 }
@@ -33,12 +33,11 @@ func NewDatabase() *Database {
 func (db *Database) Connect(ctx context.Context) error {
 	fmt.Println("🔄 Connecting to PostgreSQL...")
 
-	// Симулируем процесс подключения
 	select {
 	case <-ctx.Done():
 		return fmt.Errorf("connection timeout: %w", ctx.Err())
 	case <-time.After(2 * time.Second):
-		// Симуляция ошибки подключения (раскомментируйте для теста EmergencyShutdown)
+		// Uncomment to test EmergencyShutdown:
 		// return errors.New("failed to connect to PostgreSQL: connection refused")
 		db.connected = true
 		fmt.Println("✅ PostgreSQL connected")
@@ -57,7 +56,7 @@ func (db *Database) Close(ctx context.Context) error {
 	return nil
 }
 
-// RedisCache представляет подключение к Redis
+// RedisCache represents a Redis connection
 type RedisCache struct {
 	connected bool
 }
@@ -73,7 +72,7 @@ func (r *RedisCache) Connect(ctx context.Context) error {
 	case <-ctx.Done():
 		return fmt.Errorf("connection timeout: %w", ctx.Err())
 	case <-time.After(1 * time.Second):
-		// Симуляция ошибки подключения (раскомментируйте для теста EmergencyShutdown)
+		// Uncomment to test EmergencyShutdown:
 		// return errors.New("failed to connect to Redis: no reachable nodes")
 		r.connected = true
 		fmt.Println("✅ Redis connected")
@@ -92,7 +91,7 @@ func (r *RedisCache) Close(ctx context.Context) error {
 	return nil
 }
 
-// MessageQueue представляет подключение к RabbitMQ/Kafka
+// MessageQueue represents a RabbitMQ/Kafka connection
 type MessageQueue struct {
 	connected bool
 }
@@ -108,7 +107,7 @@ func (mq *MessageQueue) Connect(ctx context.Context) error {
 	case <-ctx.Done():
 		return fmt.Errorf("connection timeout: %w", ctx.Err())
 	case <-time.After(3 * time.Second):
-		// Симуляция ошибки подключения (раскомментируйте для теста EmergencyShutdown)
+		// Uncomment to test EmergencyShutdown:
 		// return errors.New("failed to connect to RabbitMQ: authentication failed")
 		mq.connected = true
 		fmt.Println("✅ RabbitMQ connected")
@@ -128,31 +127,26 @@ func (mq *MessageQueue) Close(ctx context.Context) error {
 }
 
 func main() {
-	// Создаём менеджер с пользовательским логгером
 	manager := gracedown.NewManager(
 		gracedown.WithLogger(CustomLogger{prefix: "[GRACEDOWN]"}),
 		gracedown.WithGlobalTimeout(45*time.Second),
 	)
 
-	// ========== ИНИЦИАЛИЗАЦИЯ ИНФРАСТРУКТУРЫ ==========
-	// Создаём контекст с таймаутом для инициализации
+	// ========== INFRASTRUCTURE INITIALIZATION ==========
 	initCtx, initCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer initCancel()
 
-	// Инициализируем базу данных
 	db := NewDatabase()
 	if err := db.Connect(initCtx); err != nil {
 		fmt.Printf("❌ Failed to initialize database: %v\n", err)
-		// Используем EmergencyShutdown для корректного завершения при ошибке инициализации
 		manager.EmergencyShutdown(
 			fmt.Errorf("database initialization failed: %w", err),
-			gracedown.ExitUnavailable, // код 69 - сервис недоступен
+			gracedown.ExitUnavailable, // code 69 — service unavailable
 		)
-		return // Эта строка не выполнится из-за os.Exit в EmergencyShutdown
+		return // unreachable: EmergencyShutdown calls os.Exit
 	}
 	manager.RegisterInfrastructure("PostgreSQL", 10*time.Second, db.Close)
 
-	// Инициализируем Redis
 	redis := NewRedisCache()
 	if err := redis.Connect(initCtx); err != nil {
 		fmt.Printf("❌ Failed to initialize Redis: %v\n", err)
@@ -164,7 +158,6 @@ func main() {
 	}
 	manager.RegisterInfrastructure("Redis", 5*time.Second, redis.Close)
 
-	// Инициализируем очередь сообщений
 	mq := NewMessageQueue()
 	if err := mq.Connect(initCtx); err != nil {
 		fmt.Printf("❌ Failed to initialize Message Queue: %v\n", err)
@@ -176,11 +169,10 @@ func main() {
 	}
 	manager.RegisterInfrastructure("RabbitMQ", 8*time.Second, mq.Close)
 
-	// ========== ИНТЕРФЕЙСНЫЙ СЛОЙ ==========
-	// Сервер API (порт 8080)
+	// ========== INTERFACE LAYER ==========
 	apiMux := http.NewServeMux()
 	apiMux.HandleFunc("/api/users", func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(5 * time.Second) // Симуляция долгого запроса
+		time.Sleep(5 * time.Second) // simulate slow request
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"users":[{"id":1,"name":"Alice"},{"id":2,"name":"Bob"}]}`))
 	})
@@ -200,7 +192,6 @@ func main() {
 		return apiServer.Shutdown(ctx)
 	})
 
-	// Сервер метрик (порт 9090)
 	metricsMux := http.NewServeMux()
 	metricsMux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
@@ -227,8 +218,7 @@ http_requests_total{method="GET",endpoint="/api/users"} 1337
 		return metricsServer.Shutdown(ctx)
 	})
 
-	// ========== ЗАПУСК СЕРВЕРОВ ==========
-	// Канал для отслеживания ошибок запуска серверов
+	// ========== START SERVERS ==========
 	serverErrors := make(chan error, 2)
 
 	go func() {
@@ -245,24 +235,18 @@ http_requests_total{method="GET",endpoint="/api/users"} 1337
 		}
 	}()
 
-	// Запускаем горутину для мониторинга ошибок серверов
+	// Trigger emergency shutdown if any server fails to start
 	go func() {
-		select {
-		case err := <-serverErrors:
-			// Если какой-то сервер упал с ошибкой, инициируем аварийное завершение
-			manager.EmergencyShutdown(err, gracedown.ExitIOErr)
-		}
+		err := <-serverErrors
+		manager.EmergencyShutdown(err, gracedown.ExitIOErr)
 	}()
 
-	// Даём серверам время на запуск
 	time.Sleep(100 * time.Millisecond)
 
 	fmt.Println("✅ Application started successfully")
 	fmt.Println("📝 Press Ctrl+C to initiate graceful shutdown")
 	fmt.Println("📝 Or send SIGTERM signal: kill -TERM", os.Getpid())
 
-	// Ожидаем сигнал завершения (SIGINT или SIGTERM)
-	// Этот метод блокирует выполнение до получения сигнала,
-	// затем выполняет graceful shutdown и вызывает os.Exit
+	// Blocks until SIGINT or SIGTERM, then shuts down and calls os.Exit
 	manager.WaitForSignalAndShutdown()
 }
