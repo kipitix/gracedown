@@ -3,6 +3,7 @@ package gracedown
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -12,12 +13,17 @@ import (
 
 // mockLogger implements Logger interface for testing
 type mockLogger struct {
+	mu       sync.Mutex
 	messages []string
 }
 
 func (m *mockLogger) Println(v ...any) {
 	if len(v) > 0 {
-		m.messages = append(m.messages, v[0].(string))
+		if s, ok := v[0].(string); ok {
+			m.mu.Lock()
+			m.messages = append(m.messages, s)
+			m.mu.Unlock()
+		}
 	}
 }
 
@@ -131,7 +137,6 @@ func TestRegisterInterface(t *testing.T) {
 		t.Errorf("expected timeout 5s, got %v", hook.Timeout)
 	}
 
-	// Test that shutdown function is properly stored
 	hook.Shutdown(context.Background())
 	if !shutdownCalled {
 		t.Error("shutdown function was not called")
@@ -174,25 +179,34 @@ func TestRegisterInfrastructure(t *testing.T) {
 func TestShutdownOrder(t *testing.T) {
 	m := NewManager(WithLogger(&mockLogger{}))
 
+	var mu sync.Mutex
 	var shutdownOrder []string
 
 	m.RegisterInterface("http", time.Second, func(ctx context.Context) error {
+		mu.Lock()
 		shutdownOrder = append(shutdownOrder, "http")
+		mu.Unlock()
 		return nil
 	})
 
 	m.RegisterInfrastructure("db", time.Second, func(ctx context.Context) error {
+		mu.Lock()
 		shutdownOrder = append(shutdownOrder, "db")
+		mu.Unlock()
 		return nil
 	})
 
 	m.RegisterInterface("grpc", time.Second, func(ctx context.Context) error {
+		mu.Lock()
 		shutdownOrder = append(shutdownOrder, "grpc")
+		mu.Unlock()
 		return nil
 	})
 
 	m.RegisterInfrastructure("cache", time.Second, func(ctx context.Context) error {
+		mu.Lock()
 		shutdownOrder = append(shutdownOrder, "cache")
+		mu.Unlock()
 		return nil
 	})
 
@@ -207,14 +221,14 @@ func TestShutdownOrder(t *testing.T) {
 		t.Fatalf("expected 4 shutdown calls, got %d", len(shutdownOrder))
 	}
 
-	// Check that interface layer components shutdown before infrastructure
-	interfaceDone := false
+	// Verify that no interface-layer component appears after an infrastructure-layer component.
+	infraSeen := false
 	for _, name := range shutdownOrder {
 		if name == "db" || name == "cache" {
-			interfaceDone = true
+			infraSeen = true
 		}
-		if interfaceDone && (name == "http" || name == "grpc") {
-			t.Error("infrastructure layer shutdown before interface layer completed")
+		if infraSeen && (name == "http" || name == "grpc") {
+			t.Error("interface layer component appeared after infrastructure layer component")
 		}
 	}
 }
@@ -245,9 +259,8 @@ func TestShutdownWithErrors(t *testing.T) {
 		t.Fatal("expected error, got nil")
 	}
 
-	// Check that all errors are joined
 	errStr := err.Error()
-	if !contains(errStr, expectedErr1.Error()) || !contains(errStr, expectedErr2.Error()) {
+	if !strings.Contains(errStr, expectedErr1.Error()) || !strings.Contains(errStr, expectedErr2.Error()) {
 		t.Errorf("expected errors to contain both sub-errors, got: %v", err)
 	}
 }
@@ -294,8 +307,11 @@ func TestShutdownEmptyLayers(t *testing.T) {
 		t.Errorf("unexpected error: %v", err)
 	}
 
-	// Check that appropriate messages were logged
-	if len(mockLog.messages) < 2 {
+	mockLog.mu.Lock()
+	msgCount := len(mockLog.messages)
+	mockLog.mu.Unlock()
+
+	if msgCount < 2 {
 		t.Error("expected log messages for empty layers")
 	}
 }
@@ -319,7 +335,6 @@ func TestShutdownLayerSpecific(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Test interface layer shutdown
 	err := m.shutdownLayer(ctx, InterfaceLayer)
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
@@ -331,7 +346,6 @@ func TestShutdownLayerSpecific(t *testing.T) {
 		t.Error("infrastructure layer component unexpectedly shutdown")
 	}
 
-	// Test infrastructure layer shutdown
 	err = m.shutdownLayer(ctx, InfrastructureLayer)
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
@@ -347,7 +361,6 @@ func TestConcurrentRegistration(t *testing.T) {
 
 	done := make(chan bool)
 
-	// Register components concurrently
 	for i := 0; i < 10; i++ {
 		go func(id int) {
 			m.RegisterInterface("interface-"+string(rune(id)), time.Second, func(ctx context.Context) error {
@@ -366,7 +379,6 @@ func TestConcurrentRegistration(t *testing.T) {
 		}(i)
 	}
 
-	// Wait for all registrations
 	for i := 0; i < 20; i++ {
 		<-done
 	}
@@ -380,7 +392,6 @@ func TestConcurrentRegistration(t *testing.T) {
 func TestDefaultLogger(t *testing.T) {
 	logger := defaultLogger{}
 
-	// This just ensures it doesn't panic
 	logger.Println("test message")
 	logger.Println("multiple", "arguments")
 }
@@ -393,7 +404,7 @@ func TestLayerString(t *testing.T) {
 	}{
 		{InterfaceLayer, "Interface"},
 		{InfrastructureLayer, "Infrastructure"},
-		{Layer(999), ""}, // Invalid layer
+		{Layer(999), ""},
 	}
 
 	for _, tt := range tests {
@@ -406,11 +417,8 @@ func TestLayerString(t *testing.T) {
 	}
 }
 
-// TestEmergencyShutdown tests emergency shutdown functionality
+// TestEmergencyShutdown tests that EmergencyShutdown runs all hooks and returns nil on success
 func TestEmergencyShutdown(t *testing.T) {
-	// Since EmergencyShutdown calls os.Exit, we need to test it differently
-	// We'll test the shutdown logic without os.Exit by mocking or testing components separately
-
 	mockLog := &mockLogger{}
 	m := NewManager(WithLogger(mockLog))
 
@@ -420,16 +428,30 @@ func TestEmergencyShutdown(t *testing.T) {
 		return nil
 	})
 
-	// We can't fully test EmergencyShutdown as it calls os.Exit
-	// Instead, test that shutdown logic works
-	ctx := context.Background()
-	err := m.shutdown(ctx)
+	err := m.EmergencyShutdown()
 
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
 	if !shutdownCalled {
 		t.Error("shutdown was not called")
+	}
+}
+
+// TestEmergencyShutdownReturnsShutdownError tests that EmergencyShutdown propagates hook errors
+func TestEmergencyShutdownReturnsShutdownError(t *testing.T) {
+	mockLog := &mockLogger{}
+	m := NewManager(WithLogger(mockLog))
+
+	shutdownErr := errors.New("hook failed")
+	m.RegisterInterface("test", time.Second, func(ctx context.Context) error {
+		return shutdownErr
+	})
+
+	err := m.EmergencyShutdown()
+
+	if !errors.Is(err, shutdownErr) {
+		t.Errorf("expected shutdown error %v, got %v", shutdownErr, err)
 	}
 }
 
@@ -449,9 +471,6 @@ func TestSignalHandling(t *testing.T) {
 		return nil
 	})
 
-	// Simulate signal handling by directly calling shutdown
-	// Full signal test would require process-level testing
-
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 
@@ -465,8 +484,7 @@ func TestSignalHandling(t *testing.T) {
 	}
 }
 
-// TestWaitForSignalAndShutdown tests the full shutdown flow
-// This test is more complex as it involves actual signals
+// TestWaitForSignalAndShutdown_Simulated tests the shutdown flow directly
 func TestWaitForSignalAndShutdown_Simulated(t *testing.T) {
 	mockLog := &mockLogger{}
 	m := NewManager(
@@ -488,8 +506,6 @@ func TestWaitForSignalAndShutdown_Simulated(t *testing.T) {
 		return nil
 	})
 
-	// Instead of testing WaitForSignalAndShutdown directly (which calls os.Exit),
-	// we test the underlying shutdown mechanism
 	ctx := context.Background()
 	err := m.shutdown(ctx)
 
@@ -501,7 +517,6 @@ func TestWaitForSignalAndShutdown_Simulated(t *testing.T) {
 		t.Errorf("expected 2 components to shutdown, got %d", len(shutdownOrder))
 	}
 
-	// Verify order
 	if shutdownOrder[0] != "http" || shutdownOrder[1] != "db" {
 		t.Errorf("unexpected shutdown order: %v", shutdownOrder)
 	}
@@ -512,17 +527,9 @@ func TestParallelShutdown(t *testing.T) {
 	mockLog := &mockLogger{}
 	m := NewManager(WithLogger(mockLog))
 
-	var sequentialTimes []time.Duration
-	var mu sync.Mutex
-
-	// Create components that take different times
 	for i := 0; i < 5; i++ {
 		m.RegisterInterface("component-"+string(rune(i)), time.Second, func(ctx context.Context) error {
-			start := time.Now()
 			time.Sleep(50 * time.Millisecond)
-			mu.Lock()
-			sequentialTimes = append(sequentialTimes, time.Since(start))
-			mu.Unlock()
 			return nil
 		})
 	}
@@ -547,14 +554,14 @@ func TestErrorCollection(t *testing.T) {
 	mockLog := &mockLogger{}
 	m := NewManager(WithLogger(mockLog))
 
-	errors := []error{
+	errs := []error{
 		errors.New("error 1"),
 		errors.New("error 2"),
 		errors.New("error 3"),
 	}
 
-	for i, err := range errors {
-		errCopy := err
+	for i, e := range errs {
+		errCopy := e
 		m.RegisterInterface("component-"+string(rune(i)), time.Second, func(ctx context.Context) error {
 			return errCopy
 		})
@@ -567,10 +574,9 @@ func TestErrorCollection(t *testing.T) {
 		t.Fatal("expected error, got nil")
 	}
 
-	// Check that all errors are present
 	errStr := err.Error()
-	for _, expectedErr := range errors {
-		if !contains(errStr, expectedErr.Error()) {
+	for _, expectedErr := range errs {
+		if !strings.Contains(errStr, expectedErr.Error()) {
 			t.Errorf("expected error to contain %q, got %q", expectedErr.Error(), errStr)
 		}
 	}
@@ -581,7 +587,6 @@ func TestContextCancellation(t *testing.T) {
 	m := NewManager()
 
 	started := make(chan struct{})
-	completed := make(chan struct{})
 
 	m.RegisterInterface("slow", time.Second, func(ctx context.Context) error {
 		close(started)
@@ -589,7 +594,6 @@ func TestContextCancellation(t *testing.T) {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(200 * time.Millisecond):
-			close(completed)
 			return nil
 		}
 	})
@@ -634,27 +638,13 @@ func TestMultipleLayersWithErrors(t *testing.T) {
 		t.Fatal("expected error, got nil")
 	}
 
-	// Should return interface error first, infrastructure errors shouldn't be reached
-	// because shutdown stops on first layer error
-	errStr := err.Error()
-	if !contains(errStr, interfaceErr.Error()) {
-		t.Errorf("expected error to contain interface error, got %q", errStr)
+	// Both layers always run; both errors should be present.
+	if !errors.Is(err, interfaceErr) {
+		t.Errorf("expected error to contain interfaceErr, got %q", err)
 	}
-}
-
-// Helper function for string contains check
-func contains(s, substr string) bool {
-	return len(s) >= len(substr) && (s == substr || len(substr) == 0 ||
-		(len(s) > 0 && len(substr) > 0 && findSubstring(s, substr)))
-}
-
-func findSubstring(s, substr string) bool {
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if s[i:i+len(substr)] == substr {
-			return true
-		}
+	if !errors.Is(err, infraErr) {
+		t.Errorf("expected error to contain infraErr, got %q", err)
 	}
-	return false
 }
 
 // Benchmark tests

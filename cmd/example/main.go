@@ -139,33 +139,21 @@ func main() {
 	db := NewDatabase()
 	if err := db.Connect(initCtx); err != nil {
 		fmt.Printf("❌ Failed to initialize database: %v\n", err)
-		manager.EmergencyShutdown(
-			fmt.Errorf("database initialization failed: %w", err),
-			gracedown.ExitUnavailable, // code 69 — service unavailable
-		)
-		return // unreachable: EmergencyShutdown calls os.Exit
+		emergencyExit(manager, gracedown.ExitUnavailable)
 	}
 	manager.RegisterInfrastructure("PostgreSQL", 10*time.Second, db.Close)
 
 	redis := NewRedisCache()
 	if err := redis.Connect(initCtx); err != nil {
 		fmt.Printf("❌ Failed to initialize Redis: %v\n", err)
-		manager.EmergencyShutdown(
-			fmt.Errorf("redis initialization failed: %w", err),
-			gracedown.ExitUnavailable,
-		)
-		return
+		emergencyExit(manager, gracedown.ExitUnavailable)
 	}
 	manager.RegisterInfrastructure("Redis", 5*time.Second, redis.Close)
 
 	mq := NewMessageQueue()
 	if err := mq.Connect(initCtx); err != nil {
 		fmt.Printf("❌ Failed to initialize Message Queue: %v\n", err)
-		manager.EmergencyShutdown(
-			fmt.Errorf("message queue initialization failed: %w", err),
-			gracedown.ExitUnavailable,
-		)
-		return
+		emergencyExit(manager, gracedown.ExitUnavailable)
 	}
 	manager.RegisterInfrastructure("RabbitMQ", 8*time.Second, mq.Close)
 
@@ -235,10 +223,10 @@ http_requests_total{method="GET",endpoint="/api/users"} 1337
 		}
 	}()
 
-	// Trigger emergency shutdown if any server fails to start
 	go func() {
 		err := <-serverErrors
-		manager.EmergencyShutdown(err, gracedown.ExitIOErr)
+		fmt.Printf("❌ Server error: %v\n", err)
+		emergencyExit(manager, gracedown.ExitIOErr)
 	}()
 
 	time.Sleep(100 * time.Millisecond)
@@ -247,6 +235,17 @@ http_requests_total{method="GET",endpoint="/api/users"} 1337
 	fmt.Println("📝 Press Ctrl+C to initiate graceful shutdown")
 	fmt.Println("📝 Or send SIGTERM signal: kill -TERM", os.Getpid())
 
-	// Blocks until SIGINT or SIGTERM, then shuts down and calls os.Exit
-	manager.WaitForSignalAndShutdown()
+	// Blocks until SIGINT or SIGTERM, then shuts down gracefully.
+	if err := manager.WaitForSignalAndShutdown(); err != nil {
+		fmt.Printf("❌ Shutdown completed with errors: %v\n", err)
+		os.Exit(gracedown.ExitFailure)
+	}
+}
+
+// emergencyExit shuts down all registered components and exits with the given code.
+func emergencyExit(manager *gracedown.Manager, exitCode int) {
+	if shutdownErr := manager.EmergencyShutdown(); shutdownErr != nil {
+		fmt.Printf("❌ Emergency shutdown error: %v\n", shutdownErr)
+	}
+	os.Exit(exitCode)
 }

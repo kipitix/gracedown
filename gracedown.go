@@ -11,34 +11,6 @@ import (
 	"time"
 )
 
-// Standard exit codes based on sysexits.h
-const (
-	ExitSuccess = 0 // successful exit
-	ExitFailure = 1 // general error (catchall)
-
-	// sysexits.h codes (range 64–78)
-	ExitUsage        = 64 // command line usage error (invalid arguments, etc.)
-	ExitDataErr      = 65 // data format error (invalid format, incorrect data)
-	ExitNoInput      = 66 // input file does not exist or is unreadable
-	ExitNoUser       = 67 // specified user does not exist
-	ExitNoHost       = 68 // specified host does not exist
-	ExitUnavailable  = 69 // service unavailable (e.g. cannot connect to database)
-	ExitSoftware     = 70 // internal software error (logic bug)
-	ExitOSErr        = 71 // OS error (cannot create file, out of memory, etc.)
-	ExitOSFile       = 72 // critical OS file error (corrupted file, bad header)
-	ExitCannotCreate = 73 // cannot create output file
-	ExitIOErr        = 74 // I/O error
-	ExitTempFail     = 75 // temporary failure (retry later)
-	ExitProtocol     = 76 // remote protocol error
-	ExitNoPerm       = 77 // insufficient permissions
-	ExitConfig       = 78 // configuration error
-)
-
-// Non-standard but widely used exit codes
-const (
-	ExitInterrupted = 130 // interrupted by Ctrl+C (SIGINT)
-)
-
 // Logger is a minimal logging interface
 type Logger interface {
 	Println(v ...any)
@@ -153,10 +125,12 @@ func (m *Manager) register(name string, layer Layer, timeout time.Duration, shut
 }
 
 // WaitForSignalAndShutdown blocks until a configured OS signal is received, then performs
-// graceful shutdown. All errors are joined via errors.Join. Calls os.Exit when done.
-func (m *Manager) WaitForSignalAndShutdown() {
+// graceful shutdown. Returns a non-nil error if any component failed to shut down cleanly.
+// The caller is responsible for calling os.Exit with the appropriate exit code.
+func (m *Manager) WaitForSignalAndShutdown() error {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, m.signals...)
+	defer signal.Stop(quit)
 	<-quit
 
 	m.logger.Println("🚦 Received shutdown signal, starting graceful shutdown...")
@@ -166,40 +140,38 @@ func (m *Manager) WaitForSignalAndShutdown() {
 
 	if err := m.shutdown(ctx); err != nil {
 		m.logger.Println(fmt.Sprintf("❌ Shutdown error: %v", err))
-		os.Exit(1)
+		return err
 	}
 
 	m.logger.Println("✅ All components stopped gracefully")
-	os.Exit(0)
+	return nil
 }
 
-func (m *Manager) EmergencyShutdown(occurredError error, exitCode int) {
-	m.logger.Println(fmt.Sprintf("🚑 Received error: %v, emergency graceful shutdown...", occurredError))
+// EmergencyShutdown performs graceful shutdown when an unrecoverable error occurs.
+// Returns a non-nil error if any component failed to shut down cleanly.
+// The caller is responsible for logging the trigger error and calling os.Exit.
+func (m *Manager) EmergencyShutdown() error {
+	m.logger.Println("🚑 Emergency graceful shutdown...")
 
 	ctx, cancel := context.WithTimeout(context.Background(), m.globalTimeout)
 	defer cancel()
 
 	if err := m.shutdown(ctx); err != nil {
 		m.logger.Println(fmt.Sprintf("❌ Shutdown error: %v", err))
-		os.Exit(ExitFailure)
+		return err
 	}
 
 	m.logger.Println("✅ All registered components stopped gracefully")
-	os.Exit(ExitSuccess)
+	return nil
 }
 
-// shutdown stops all components in the correct order (Interface → Infrastructure)
 func (m *Manager) shutdown(ctx context.Context) error {
-	// Stop interface layer first
 	interfaceErr := m.shutdownLayer(ctx, InterfaceLayer)
-	// Then stop infrastructure layer
-	InfrastructureErr := m.shutdownLayer(ctx, InfrastructureLayer)
-	// Return joined errors
-	return errors.Join(interfaceErr, InfrastructureErr)
+	infrastructureErr := m.shutdownLayer(ctx, InfrastructureLayer)
+	return errors.Join(interfaceErr, infrastructureErr)
 }
 
 func (m *Manager) shutdownLayer(ctx context.Context, layer Layer) error {
-	// Filter hooks for the specified layer
 	var hooks []Hook
 	for _, h := range m.hooks {
 		if h.Layer == layer {
@@ -222,7 +194,6 @@ func (m *Manager) shutdownLayer(ctx context.Context, layer Layer) error {
 		go func(h Hook) {
 			defer wg.Done()
 
-			// Create a per-component timeout context
 			shutdownCtx, cancel := context.WithTimeout(ctx, h.Timeout)
 			defer cancel()
 
@@ -241,7 +212,6 @@ func (m *Manager) shutdownLayer(ctx context.Context, layer Layer) error {
 	wg.Wait()
 	close(errChan)
 
-	// Collect all layer errors
 	var layerErrors []error
 	for err := range errChan {
 		layerErrors = append(layerErrors, err)

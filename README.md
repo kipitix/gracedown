@@ -28,8 +28,12 @@ manager.RegisterInfrastructure("Redis", 5*time.Second, redis.Close)
 // Interface layer (stopped first)
 manager.RegisterInterface("HTTP Server", 15*time.Second, server.Shutdown)
 
-// Blocks until SIGINT/SIGTERM, then shuts down and calls os.Exit
-manager.WaitForSignalAndShutdown()
+// Blocks until SIGINT/SIGTERM, then shuts down gracefully.
+// The caller decides the exit code.
+if err := manager.WaitForSignalAndShutdown(); err != nil {
+    fmt.Fprintf(os.Stderr, "shutdown error: %v\n", err)
+    os.Exit(gracedown.ExitFailure)
+}
 ```
 
 ## Emergency shutdown
@@ -38,6 +42,22 @@ Use `EmergencyShutdown` to gracefully stop all components when an unrecoverable 
 
 ```go
 if err := db.Connect(ctx); err != nil {
-    manager.EmergencyShutdown(err, gracedown.ExitUnavailable)
+    fmt.Fprintf(os.Stderr, "db failed: %v\n", err)
+    if shutdownErr := manager.EmergencyShutdown(); shutdownErr != nil {
+        fmt.Fprintf(os.Stderr, "emergency shutdown error: %v\n", shutdownErr)
+    }
+    os.Exit(gracedown.ExitUnavailable)
 }
+```
+
+## Exit codes
+
+The package exposes standard exit codes from `sysexits.h` for use in your application:
+
+```go
+gracedown.ExitSuccess     // 0
+gracedown.ExitFailure     // 1
+gracedown.ExitUnavailable // 69 — service unavailable
+gracedown.ExitIOErr       // 74 — I/O error
+// … and more (ExitUsage, ExitConfig, ExitNoPerm, etc.)
 ```
